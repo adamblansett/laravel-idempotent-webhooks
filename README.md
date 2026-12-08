@@ -1,0 +1,167 @@
+# `adamblansett/laravel-idempotent-webhooks`
+
+Signature verification, replay-window enforcement, atomic idempotency deduplication, and queued processing middleware for Laravel 11 & 12 webhooks.
+
+---
+
+## Installation
+
+```bash
+composer require adamblansett/laravel-idempotent-webhooks
+```
+
+Publish the configuration and migration:
+
+```bash
+php artisan vendor:publish --tag=idempotent-webhooks-config
+php artisan vendor:publish --tag=idempotent-webhooks-migrations
+php artisan migrate
+```
+
+---
+
+## Quickstart
+
+### 1. Configure Provider Secrets (`.env`)
+
+```dotenv
+STRIPE_WEBHOOK_SECRET=whsec_...
+REVENUECAT_WEBHOOK_SECRET=rc_whsec_...
+WEBHOOK_SECRET=shared_hmac_secret
+```
+
+### 2. Attach Middleware to Webhook Routes (`routes/api.php` or `routes/web.php`)
+
+```php
+use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\Route;
+
+Route::post('/webhooks/stripe', function (): JsonResponse {
+    return response()->json(['status' => 'accepted'], 202);
+})->middleware('webhook.idempotent:stripe');
+
+Route::post('/webhooks/revenuecat', function (): JsonResponse {
+    return response()->json(['status' => 'accepted'], 202);
+})->middleware('webhook.idempotent:revenuecat');
+
+Route::post('/webhooks/custom', function (): JsonResponse {
+    return response()->json(['status' => 'accepted'], 202);
+})->middleware('webhook.idempotent:default');
+```
+
+> **Note:** Remember to exclude webhook endpoints from CSRF verification (`bootstrap/app.php` -> `$middleware->validateCsrfTokens(except: ['webhooks/*'])`).
+
+---
+
+## How It Works
+
+1. **Signature & Replay-Window Verification (`WebhookSignatureVerifier`):**
+   - **`StripeSignatureVerifier`:** Parses `Stripe-Signature` (`t=...,v1=...`), validates the timestamp tolerance window (default `300s`), and verifies HMAC-SHA256 signatures in constant time via `hash_equals` (including key-rotation multi-`v1` headers).
+   - **`HmacSignatureVerifier`:** Verifies configurable signature/timestamp headers (e.g. `X-Webhook-Signature`, `X-Webhook-Timestamp`), optional `sha256=` prefixes, optional `timestamp.payload` signing, and replay tolerance windows.
+   - Rejected requests immediately return `401` / `400` JSON and dispatch `WebhookSignatureFailed`.
+2. **Atomic Deduplication (`IdempotencyStore`):**
+   - Atomically inserts `(provider, event_id)` into the `webhook_deliveries` table protected by a `UNIQUE (provider, event_id)` constraint, or falls back to atomic cache locks (`Cache::lock` / `Cache::add`) when configured or before migrations exist.
+   - Duplicate deliveries return `200 OK` with `{"status": "duplicate", "provider": "...", "event_id": "..."}` and dispatch `WebhookReplayDetected` without re-queuing or re-executing handlers.
+3. **Queued or Synchronous Processing (`ProcessVerifiedWebhookJob`):**
+   - By default, dispatches `ProcessVerifiedWebhookJob` onto the configured queue (`idempotent-webhooks.queue.name`, default `'webhooks'`).
+   - Invokes the provider's configured `WebhookHandler` (or `default_handler`), dispatches `WebhookReceived`, and updates the delivery status via `markProcessed()` or `markFailed()`.
+
+---
+
+## Provider Configuration (`config/idempotent-webhooks.php`)
+
+```php
+'providers' => [
+    'stripe' => [
+        'verifier' => \AdamBlansett\IdempotentWebhooks\Verifiers\StripeSignatureVerifier::class,
+        'secret' => env('STRIPE_WEBHOOK_SECRET'),
+        'signature_header' => 'Stripe-Signature',
+        'tolerance' => 300,
+        'event_id_path' => 'id',
+        'event_type_path' => 'type',
+        'handler' => \App\Webhooks\StripeWebhookHandler::class,
+    ],
+
+    'revenuecat' => [
+        'verifier' => \AdamBlansett\IdempotentWebhooks\Verifiers\HmacSignatureVerifier::class,
+        'secret' => env('REVENUECAT_WEBHOOK_SECRET'),
+        'signature_header' => 'X-Webhook-Signature',
+        'timestamp_header' => 'X-Webhook-Timestamp',
+        'require_timestamp' => false,
+        'tolerance' => 300,
+        'signature_prefix' => 'sha256=',
+        'prefix_optional' => true,
+        'event_id_path' => 'event.id',
+        'event_type_path' => 'event.type',
+        'event_id_header' => 'X-Webhook-Id',
+        'handler' => \App\Webhooks\RevenueCatWebhookHandler::class,
+    ],
+],
+```
+
+---
+
+## Handling Verified Webhooks & Events
+
+### Option A: Listen for `WebhookReceived`
+
+```php
+use AdamBlansett\IdempotentWebhooks\Events\WebhookReceived;
+use AdamBlansett\IdempotentWebhooks\Events\WebhookReplayDetected;
+use AdamBlansett\IdempotentWebhooks\Events\WebhookSignatureFailed;
+use Illuminate\Support\Facades\Event;
+
+Event::listen(WebhookReceived::class, function (WebhookReceived $event): void {
+    // Handle verified, deduplicated webhook payload
+    logger()->info("Processed {$event->provider} webhook", [
+        'event_id' => $event->eventId,
+        'event_type' => $event->eventType,
+    ]);
+});
+
+Event::listen(WebhookReplayDetected::class, function (WebhookReplayDetected $event): void {
+    logger()->notice('Duplicate webhook replay suppressed', [
+        'provider' => $event->provider,
+        'event_id' => $event->eventId,
+    ]);
+});
+
+Event::listen(WebhookSignatureFailed::class, function (WebhookSignatureFailed $event): void {
+    logger()->warning('Webhook signature verification failed', [
+        'provider' => $event->provider,
+        'reason' => $event->reason,
+        'ip' => $event->ipAddress,
+    ]);
+});
+```
+
+### Option B: Implement `WebhookHandler`
+
+```php
+use AdamBlansett\IdempotentWebhooks\Contracts\WebhookHandler;
+use AdamBlansett\IdempotentWebhooks\Data\VerifiedWebhook;
+
+final class StripeWebhookHandler implements WebhookHandler
+{
+    public function handle(VerifiedWebhook $webhook): void
+    {
+        match ($webhook->eventType) {
+            'invoice.paid' => $this->handleInvoicePaid($webhook->payload),
+            default => null,
+        };
+    }
+}
+```
+
+---
+
+## Related Packages
+
+- [`webhook-reliability-workbench`](https://github.com/adamblansett/webhook-reliability-workbench) — End-to-end webhook signature, replay, and delivery reliability testing workbench.
+- [`laravel-queue-dlq-guard`](https://github.com/adamblansett/laravel-queue-dlq-guard) — Dead-letter queue (DLQ) inspection, poison-message quarantine, rate-limited safe replay, and failure-spike alerting for Laravel queues.
+
+---
+
+## License
+
+MIT © 2026 [Adam Blansett](https://github.com/adamblansett)

@@ -1,0 +1,57 @@
+{
+  "name": "adamblansett/laravel-idempotent-webhooks",
+  "description": "Signature verification, replay-window enforcement, atomic idempotency deduplication, and queued processing middleware for Laravel webhooks.",
+  "keywords": [
+    "laravel",
+    "webhooks",
+    "idempotency",
+    "stripe",
+    "revenuecat",
+    "hmac",
+    "signature-verification",
+    "replay-protection"
+  ],
+  "homepage": "https://github.com/adamblansett/laravel-idempotent-webhooks",
+  "license": "MIT",
+  "type": "library",
+  "authors": [
+    {
+      "name": "Adam Blansett",
+      "homepage": "https://github.com/adamblansett"
+    }
+  ],
+  "require": {
+    "php": "^8.2",
+    "illuminate/database": "^11.0|^12.0",
+    "illuminate/events": "^11.0|^12.0",
+    "illuminate/http": "^11.0|^12.0",
+    "illuminate/queue": "^11.0|^12.0",
+    "illuminate/support": "^11.0|^12.0"
+  },
+  "require-dev": {
+    "orchestra/testbench": "^9.0|^10.0",
+    "phpunit/phpunit": "^11.0"
+  },
+  "autoload": {
+    "psr-4": {
+      "AdamBlansett\\IdempotentWebhooks\\": "src/"
+    }
+  },
+  "autoload-dev": {
+    "psr-4": {
+      "AdamBlansett\\IdempotentWebhooks\\Tests\\": "tests/"
+    }
+  },
+  "extra": {
+    "laravel": {
+      "providers": [
+        "AdamBlansett\\IdempotentWebhooks\\IdempotentWebhooksServiceProvider"
+      ]
+    }
+  },
+  "scripts": {
+    "test": "vendor/bin/phpunit"
+  },
+  "minimum-stability": "stable",
+  "prefer-stable": true
+}
