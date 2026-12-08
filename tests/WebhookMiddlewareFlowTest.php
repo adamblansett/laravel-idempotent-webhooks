@@ -76,14 +76,13 @@ final class WebhookMiddlewareFlowTest extends TestCase
 
         $payload = ['event' => ['id' => 'rc_evt_55', 'type' => 'INITIAL_PURCHASE']];
         $rawBody = (string) json_encode($payload);
-        $signature = $this->signHmacPayload($rawBody, self::REVENUECAT_SECRET, 'sha256=');
 
         $response = $this->call(
             method: 'POST',
             uri: '/webhooks/revenuecat',
             server: [
                 'CONTENT_TYPE' => 'application/json',
-                'HTTP_X_WEBHOOK_SIGNATURE' => $signature,
+                'HTTP_AUTHORIZATION' => 'Bearer ' . self::REVENUECAT_SECRET,
             ],
             content: $rawBody,
         );
@@ -227,6 +226,152 @@ final class WebhookMiddlewareFlowTest extends TestCase
         Event::assertDispatched(WebhookSignatureFailed::class, static function (WebhookSignatureFailed $event): bool {
             return $event->provider === 'stripe' && $event->reason === 'expired_timestamp';
         });
+    }
+
+    public function test_github_webhook_end_to_end_verifies_deduplicates_and_tracks_delivery_id(): void
+    {
+        $this->app['config']->set('idempotent-webhooks.queue.enabled', false);
+        Event::fake([WebhookReceived::class, WebhookReplayDetected::class, WebhookSignatureFailed::class]);
+
+        $payload = [
+            'ref' => 'refs/heads/main',
+            'repository' => ['full_name' => 'adamblansett/laravel-idempotent-webhooks'],
+        ];
+        $rawBody = (string) json_encode($payload);
+        $signature = $this->signGitHubPayload($rawBody);
+
+        $firstResponse = $this->call(
+            method: 'POST',
+            uri: '/webhooks/github',
+            server: [
+                'CONTENT_TYPE' => 'application/json',
+                'HTTP_X_HUB_SIGNATURE_256' => $signature,
+                'HTTP_X_GITHUB_DELIVERY' => 'gh-delivery-e2e-1',
+                'HTTP_X_GITHUB_EVENT' => 'push',
+            ],
+            content: $rawBody,
+        );
+
+        $firstResponse->assertStatus(202);
+        $firstResponse->assertJson(['status' => 'accepted']);
+
+        $secondResponse = $this->call(
+            method: 'POST',
+            uri: '/webhooks/github',
+            server: [
+                'CONTENT_TYPE' => 'application/json',
+                'HTTP_X_HUB_SIGNATURE_256' => $signature,
+                'HTTP_X_GITHUB_DELIVERY' => 'gh-delivery-e2e-1',
+                'HTTP_X_GITHUB_EVENT' => 'push',
+            ],
+            content: $rawBody,
+        );
+
+        $secondResponse->assertStatus(200);
+        $secondResponse->assertJson([
+            'status' => 'duplicate',
+            'provider' => 'github',
+            'event_id' => 'gh-delivery-e2e-1',
+        ]);
+
+        Event::assertDispatched(WebhookReceived::class, static function (WebhookReceived $event): bool {
+            return $event->provider === 'github'
+                && $event->eventId === 'gh-delivery-e2e-1'
+                && $event->eventType === 'push';
+        });
+
+        Event::assertDispatched(WebhookReplayDetected::class, static function (WebhookReplayDetected $event): bool {
+            return $event->provider === 'github'
+                && $event->eventId === 'gh-delivery-e2e-1';
+        });
+
+        $delivery = DB::table('webhook_deliveries')
+            ->where('provider', 'github')
+            ->where('event_id', 'gh-delivery-e2e-1')
+            ->first();
+
+        $this->assertNotNull($delivery);
+        $this->assertSame('processed', $delivery->status);
+        $this->assertSame('push', $delivery->event_type);
+    }
+
+    public function test_revenuecat_webhook_end_to_end_verifies_bearer_and_raw_secret_and_deduplicates(): void
+    {
+        $this->app['config']->set('idempotent-webhooks.queue.enabled', false);
+        Event::fake([WebhookReceived::class, WebhookReplayDetected::class, WebhookSignatureFailed::class]);
+
+        $payload = [
+            'api_version' => '1.0',
+            'event' => [
+                'id' => 'rc_e2e_evt_1',
+                'type' => 'RENEWAL',
+                'app_user_id' => 'user_42',
+            ],
+        ];
+        $rawBody = (string) json_encode($payload);
+
+        $rejectedResponse = $this->call(
+            method: 'POST',
+            uri: '/webhooks/revenuecat',
+            server: [
+                'CONTENT_TYPE' => 'application/json',
+                'HTTP_AUTHORIZATION' => 'Bearer invalid_token',
+            ],
+            content: $rawBody,
+        );
+        $rejectedResponse->assertStatus(401);
+        $rejectedResponse->assertJson(['status' => 'rejected', 'error' => 'invalid_signature']);
+
+        $firstResponse = $this->call(
+            method: 'POST',
+            uri: '/webhooks/revenuecat',
+            server: [
+                'CONTENT_TYPE' => 'application/json',
+                'HTTP_AUTHORIZATION' => 'Bearer ' . self::REVENUECAT_SECRET,
+            ],
+            content: $rawBody,
+        );
+        $firstResponse->assertStatus(202);
+
+        $duplicateWithRawSecret = $this->call(
+            method: 'POST',
+            uri: '/webhooks/revenuecat',
+            server: [
+                'CONTENT_TYPE' => 'application/json',
+                'HTTP_AUTHORIZATION' => self::REVENUECAT_SECRET,
+            ],
+            content: $rawBody,
+        );
+        $duplicateWithRawSecret->assertStatus(200);
+        $duplicateWithRawSecret->assertJson([
+            'status' => 'duplicate',
+            'provider' => 'revenuecat',
+            'event_id' => 'rc_e2e_evt_1',
+        ]);
+
+        Event::assertDispatched(WebhookSignatureFailed::class, static function (WebhookSignatureFailed $event): bool {
+            return $event->provider === 'revenuecat' && $event->reason === 'invalid_signature';
+        });
+
+        Event::assertDispatched(WebhookReceived::class, static function (WebhookReceived $event): bool {
+            return $event->provider === 'revenuecat'
+                && $event->eventId === 'rc_e2e_evt_1'
+                && $event->eventType === 'RENEWAL';
+        });
+
+        Event::assertDispatched(WebhookReplayDetected::class, static function (WebhookReplayDetected $event): bool {
+            return $event->provider === 'revenuecat'
+                && $event->eventId === 'rc_e2e_evt_1';
+        });
+
+        $delivery = DB::table('webhook_deliveries')
+            ->where('provider', 'revenuecat')
+            ->where('event_id', 'rc_e2e_evt_1')
+            ->first();
+
+        $this->assertNotNull($delivery);
+        $this->assertSame('processed', $delivery->status);
+        $this->assertStringNotContainsString(self::REVENUECAT_SECRET, (string) $delivery->headers);
     }
 }
 

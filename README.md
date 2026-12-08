@@ -26,6 +26,7 @@ php artisan migrate
 
 ```dotenv
 STRIPE_WEBHOOK_SECRET=whsec_...
+GITHUB_WEBHOOK_SECRET=gh_whsec_...
 REVENUECAT_WEBHOOK_SECRET=rc_whsec_...
 WEBHOOK_SECRET=shared_hmac_secret
 ```
@@ -39,6 +40,10 @@ use Illuminate\Support\Facades\Route;
 Route::post('/webhooks/stripe', function (): JsonResponse {
     return response()->json(['status' => 'accepted'], 202);
 })->middleware('webhook.idempotent:stripe');
+
+Route::post('/webhooks/github', function (): JsonResponse {
+    return response()->json(['status' => 'accepted'], 202);
+})->middleware('webhook.idempotent:github');
 
 Route::post('/webhooks/revenuecat', function (): JsonResponse {
     return response()->json(['status' => 'accepted'], 202);
@@ -57,6 +62,8 @@ Route::post('/webhooks/custom', function (): JsonResponse {
 
 1. **Signature & Replay-Window Verification (`WebhookSignatureVerifier`):**
    - **`StripeSignatureVerifier`:** Parses `Stripe-Signature` (`t=...,v1=...`), validates the timestamp tolerance window (default `300s`), and verifies HMAC-SHA256 signatures in constant time via `hash_equals` (including key-rotation multi-`v1` headers).
+   - **`GitHubSignatureVerifier`:** Verifies `X-Hub-Signature-256` (`sha256=<hex>`) in constant time via `hash_equals`, extracts `X-GitHub-Delivery` as the idempotency event ID (falling back to payload IDs), and captures `X-GitHub-Event` as the event type.
+   - **`RevenueCatSignatureVerifier`:** Verifies `Authorization: Bearer <secret>` (or raw shared secret) in constant time via `hash_equals` and extracts `event.id` / `event.type` from the JSON payload.
    - **`HmacSignatureVerifier`:** Verifies configurable signature/timestamp headers (e.g. `X-Webhook-Signature`, `X-Webhook-Timestamp`), optional `sha256=` prefixes, optional `timestamp.payload` signing, and replay tolerance windows.
    - Rejected requests immediately return `401` / `400` JSON and dispatch `WebhookSignatureFailed`.
 2. **Atomic Deduplication (`IdempotencyStore`):**
@@ -82,21 +89,49 @@ Route::post('/webhooks/custom', function (): JsonResponse {
         'handler' => \App\Webhooks\StripeWebhookHandler::class,
     ],
 
+    'github' => [
+        'verifier' => \AdamBlansett\IdempotentWebhooks\Verifiers\GitHubSignatureVerifier::class,
+        'secret' => env('GITHUB_WEBHOOK_SECRET'),
+        'signature_header' => 'X-Hub-Signature-256',
+        'event_id_header' => 'X-GitHub-Delivery',
+        'event_id_path' => 'id',
+        'event_type_header' => 'X-GitHub-Event',
+        'event_type_path' => 'action',
+        'handler' => \App\Webhooks\GitHubWebhookHandler::class,
+    ],
+
     'revenuecat' => [
-        'verifier' => \AdamBlansett\IdempotentWebhooks\Verifiers\HmacSignatureVerifier::class,
+        'verifier' => \AdamBlansett\IdempotentWebhooks\Verifiers\RevenueCatSignatureVerifier::class,
         'secret' => env('REVENUECAT_WEBHOOK_SECRET'),
-        'signature_header' => 'X-Webhook-Signature',
-        'timestamp_header' => 'X-Webhook-Timestamp',
-        'require_timestamp' => false,
-        'tolerance' => 300,
-        'signature_prefix' => 'sha256=',
-        'prefix_optional' => true,
+        'signature_header' => 'Authorization',
         'event_id_path' => 'event.id',
         'event_type_path' => 'event.type',
-        'event_id_header' => 'X-Webhook-Id',
+        'event_id_header' => null,
         'handler' => \App\Webhooks\RevenueCatWebhookHandler::class,
     ],
 ],
+```
+
+---
+
+## Pruning Old Deliveries (`webhooks:prune`)
+
+Keep the `webhook_deliveries` table bounded with the built-in `webhooks:prune` Artisan command:
+
+```bash
+# Preview how many records older than 30 days would be deleted
+php artisan webhooks:prune --days=30 --dry-run
+
+# Delete records older than 30 days and emit machine-readable JSON
+php artisan webhooks:prune --days=30 --json
+```
+
+### Laravel Scheduler (`routes/console.php`)
+
+```php
+use Illuminate\Support\Facades\Schedule;
+
+Schedule::command('webhooks:prune --days=30')->daily();
 ```
 
 ---

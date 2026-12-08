@@ -91,7 +91,7 @@ final class VerifyIdempotentWebhook
             ], Response::HTTP_BAD_REQUEST);
         }
 
-        $eventType = $this->extractEventType($decoded, $providerConfig);
+        $eventType = $this->extractEventType($request, $decoded, $providerConfig);
         $payloadHash = hash('sha256', $rawBody);
         $headers = $request->headers->all();
 
@@ -248,8 +248,16 @@ final class VerifyIdempotentWebhook
      * @param array<string, mixed> $payload
      * @param array<string, mixed> $providerConfig
      */
-    private function extractEventType(array $payload, array $providerConfig): ?string
+    private function extractEventType(Request $request, array $payload, array $providerConfig): ?string
     {
+        $headerName = $providerConfig['event_type_header'] ?? null;
+        if (is_string($headerName) && $headerName !== '') {
+            $headerVal = $request->header($headerName);
+            if (is_string($headerVal) && trim($headerVal) !== '') {
+                return trim($headerVal);
+            }
+        }
+
         $configuredPath = $providerConfig['event_type_path'] ?? null;
         $paths = is_array($configuredPath)
             ? array_values(array_filter($configuredPath, 'is_string'))

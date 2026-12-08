@@ -2,7 +2,9 @@
 
 declare(strict_types=1);
 
+use AdamBlansett\IdempotentWebhooks\Verifiers\GitHubSignatureVerifier;
 use AdamBlansett\IdempotentWebhooks\Verifiers\HmacSignatureVerifier;
+use AdamBlansett\IdempotentWebhooks\Verifiers\RevenueCatSignatureVerifier;
 use AdamBlansett\IdempotentWebhooks\Verifiers\StripeSignatureVerifier;
 
 return [
@@ -78,20 +80,24 @@ return [
             'handler' => null,
         ],
 
+        'github' => [
+            'verifier' => GitHubSignatureVerifier::class,
+            'secret' => env('GITHUB_WEBHOOK_SECRET'),
+            'signature_header' => 'X-Hub-Signature-256',
+            'event_id_header' => 'X-GitHub-Delivery',
+            'event_id_path' => 'id',
+            'event_type_header' => 'X-GitHub-Event',
+            'event_type_path' => 'action',
+            'handler' => null,
+        ],
+
         'revenuecat' => [
-            'verifier' => HmacSignatureVerifier::class,
+            'verifier' => RevenueCatSignatureVerifier::class,
             'secret' => env('REVENUECAT_WEBHOOK_SECRET'),
-            'signature_header' => 'X-Webhook-Signature',
-            'timestamp_header' => 'X-Webhook-Timestamp',
-            'require_timestamp' => false,
-            'tolerance' => 300,
-            'algorithm' => 'sha256',
-            'signature_prefix' => 'sha256=',
-            'prefix_optional' => true,
-            'sign_with_timestamp' => false,
+            'signature_header' => 'Authorization',
             'event_id_path' => 'event.id',
             'event_type_path' => 'event.type',
-            'event_id_header' => 'X-Webhook-Id',
+            'event_id_header' => null,
             'handler' => null,
         ],
 

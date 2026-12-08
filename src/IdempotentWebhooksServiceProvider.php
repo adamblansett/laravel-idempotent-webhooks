@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace AdamBlansett\IdempotentWebhooks;
 
+use AdamBlansett\IdempotentWebhooks\Console\Commands\PruneWebhooksCommand;
 use AdamBlansett\IdempotentWebhooks\Http\Middleware\VerifyIdempotentWebhook;
 use AdamBlansett\IdempotentWebhooks\Services\IdempotencyStore;
+use AdamBlansett\IdempotentWebhooks\Verifiers\GitHubSignatureVerifier;
 use AdamBlansett\IdempotentWebhooks\Verifiers\HmacSignatureVerifier;
+use AdamBlansett\IdempotentWebhooks\Verifiers\RevenueCatSignatureVerifier;
 use AdamBlansett\IdempotentWebhooks\Verifiers\StripeSignatureVerifier;
 use Illuminate\Contracts\Cache\Factory as CacheFactory;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
@@ -22,6 +25,8 @@ final class IdempotentWebhooksServiceProvider extends ServiceProvider
 
         $this->app->singleton(StripeSignatureVerifier::class);
         $this->app->singleton(HmacSignatureVerifier::class);
+        $this->app->singleton(GitHubSignatureVerifier::class);
+        $this->app->singleton(RevenueCatSignatureVerifier::class);
 
         $this->app->singleton(IdempotencyStore::class, function ($app): IdempotencyStore {
             /** @var array<string, mixed> $storeConfig */
@@ -53,6 +58,10 @@ final class IdempotentWebhooksServiceProvider extends ServiceProvider
         }
 
         if ($this->app->runningInConsole()) {
+            $this->commands([
+                PruneWebhooksCommand::class,
+            ]);
+
             $this->publishes([
                 __DIR__ . '/../config/idempotent-webhooks.php' => config_path('idempotent-webhooks.php'),
             ], 'idempotent-webhooks-config');

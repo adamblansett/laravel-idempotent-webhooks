@@ -14,6 +14,7 @@ use Orchestra\Testbench\TestCase as Orchestra;
 abstract class TestCase extends Orchestra
 {
     protected const STRIPE_SECRET = 'whsec_test_stripe_secret_key';
+    protected const GITHUB_SECRET = 'gh_whsec_test_secret_key';
     protected const REVENUECAT_SECRET = 'rc_whsec_test_secret_key';
     protected const DEFAULT_HMAC_SECRET = 'generic_hmac_test_secret';
 
@@ -57,6 +58,7 @@ abstract class TestCase extends Orchestra
         $app['config']->set('cache.default', 'array');
 
         $app['config']->set('idempotent-webhooks.providers.stripe.secret', self::STRIPE_SECRET);
+        $app['config']->set('idempotent-webhooks.providers.github.secret', self::GITHUB_SECRET);
         $app['config']->set('idempotent-webhooks.providers.revenuecat.secret', self::REVENUECAT_SECRET);
         $app['config']->set('idempotent-webhooks.providers.default.secret', self::DEFAULT_HMAC_SECRET);
     }
@@ -69,6 +71,10 @@ abstract class TestCase extends Orchestra
         $router->post('/webhooks/stripe', static function (): JsonResponse {
             return response()->json(['status' => 'accepted'], 202);
         })->middleware('webhook.idempotent:stripe');
+
+        $router->post('/webhooks/github', static function (): JsonResponse {
+            return response()->json(['status' => 'accepted'], 202);
+        })->middleware('webhook.idempotent:github');
 
         $router->post('/webhooks/revenuecat', static function (): JsonResponse {
             return response()->json(['status' => 'accepted'], 202);
@@ -98,5 +104,10 @@ abstract class TestCase extends Orchestra
             : $rawBody;
 
         return $prefix . hash_hmac('sha256', $signed, $secret);
+    }
+
+    protected function signGitHubPayload(string $rawBody, string $secret = self::GITHUB_SECRET): string
+    {
+        return 'sha256=' . hash_hmac('sha256', $rawBody, $secret);
     }
 }

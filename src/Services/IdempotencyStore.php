@@ -12,6 +12,7 @@ use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\QueryException;
+use InvalidArgumentException;
 use Throwable;
 
 final class IdempotencyStore
@@ -213,6 +214,32 @@ final class IdempotencyStore
         }
 
         return null;
+    }
+
+    /**
+     * Prune database delivery records older than the given number of days.
+     */
+    public function pruneOlderThan(int $days, bool $dryRun = false): int
+    {
+        if ($days < 0) {
+            throw new InvalidArgumentException('Retention days must be zero or greater.');
+        }
+
+        if (! $this->shouldUseDatabase()) {
+            return 0;
+        }
+
+        $cutoff = CarbonImmutable::now()->subDays($days)->toDateTimeString();
+
+        $query = $this->dbConnection()
+            ->table($this->table)
+            ->where('created_at', '<', $cutoff);
+
+        if ($dryRun) {
+            return (int) $query->count();
+        }
+
+        return (int) $query->delete();
     }
 
     private function claimViaCache(string $provider, string $eventId, ?string $eventType): IdempotencyClaimResult
