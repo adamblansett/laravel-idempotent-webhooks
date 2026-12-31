@@ -2,6 +2,9 @@
 
 Signature verification, replay-window enforcement, atomic idempotency deduplication, and queued processing middleware for Laravel 11 & 12 webhooks.
 
+> **Important Webhook Reliability Disclaimer (Verify Signatures & Side Effects):**
+> `laravel-idempotent-webhooks` is an open-source webhook middleware library provided **"as is"**, without warranty of any kind, under the MIT License. Verify HMAC/signature secrets, replay windows, and idempotency key scoping in staging to avoid duplicate side effects, missed events, or unintended external traffic.
+
 ---
 
 ## Installation
