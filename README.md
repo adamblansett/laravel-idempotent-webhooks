@@ -4,6 +4,8 @@ Signature verification, replay-window enforcement, atomic idempotency deduplicat
 
 > **Important Webhook Reliability Disclaimer (Verify Signatures & Side Effects):**
 > `laravel-idempotent-webhooks` is an open-source webhook middleware library provided **"as is"**, without warranty of any kind, under the MIT License. Verify HMAC/signature secrets, replay windows, and idempotency key scoping in staging to avoid duplicate side effects, missed events, or unintended external traffic.
+> **AI & Automated Output Notice:** AI models and automated tools can make mistakes—outputs may be inaccurate, incomplete, outdated, or hallucinated and do not constitute financial, investment, accounting, tax, legal, or other professional advice. Always verify results independently with a qualified professional before acting or relying on them.
+> **No Liability (Use at Your Own Risk):** Neither the author nor any contributors shall be held liable for any direct, indirect, incidental, consequential, financial, or other damages, losses, penalties, or decisions arising from the use of or reliance on this software or its outputs.
 
 ---
 
